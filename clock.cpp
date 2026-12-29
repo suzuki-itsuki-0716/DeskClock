@@ -863,7 +863,15 @@ void detectTheme(const RECT& r,ULONGLONG now) {
 
 void keepOnTop(const RECT& clock) {
     if (!IsWindowVisible(hwnd)) return;
-    if (desktopLayer) return;
+    if (desktopLayer) {
+        HWND foreground=GetForegroundWindow();
+        wchar_t cls[64]{};
+        if(foreground) GetClassNameW(foreground,cls,_countof(cls));
+        bool desktopActive=foreground==GetShellWindow() || !wcscmp(cls,L"Progman") || !wcscmp(cls,L"WorkerW");
+        SetWindowPos(hwnd,desktopActive?HWND_TOP:HWND_BOTTOM,0,0,0,0,
+            SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        return;
+    }
     if (GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST) {
         // Transparent layered windows are skipped by WindowFromPoint.
         HWND above=hwnd;
@@ -887,26 +895,11 @@ void keepOnTop(const RECT& clock) {
 }
 
 void attachDesktop(HWND window,bool attach) {
-    if(attach){
-        // Progman is the stable desktop host. WorkerW instances vary across
-        // Explorer configurations and can be hidden behind the wallpaper.
-        HWND parent=FindWindowW(L"Progman",nullptr);
-        if(!parent) return;
-        RECT rect{}; GetWindowRect(window,&rect);
-        LONG_PTR style=GetWindowLongPtrW(window,GWL_STYLE);
-        SetWindowLongPtrW(window,GWL_STYLE,(style&~WS_POPUP)|WS_CHILD);
-        SetParent(window,parent);
-        POINT pos{rect.left,rect.top}; ScreenToClient(parent,&pos);
-        SetWindowPos(window,HWND_BOTTOM,pos.x,pos.y,rect.right-rect.left,rect.bottom-rect.top,
-            SWP_NOACTIVATE|SWP_FRAMECHANGED);
-    }else{
-        RECT rect{}; GetWindowRect(window,&rect);
-        SetParent(window,nullptr);
-        LONG_PTR style=GetWindowLongPtrW(window,GWL_STYLE);
-        SetWindowLongPtrW(window,GWL_STYLE,(style&~WS_CHILD)|WS_POPUP);
-        SetWindowPos(window,HWND_TOPMOST,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
-            SWP_NOACTIVATE|SWP_FRAMECHANGED);
-    }
+    LONG_PTR style=GetWindowLongPtrW(window,GWL_STYLE);
+    SetWindowLongPtrW(window,GWL_STYLE,(style&~WS_CHILD)|WS_POPUP);
+    SetParent(window,nullptr);
+    SetWindowPos(window,attach?HWND_BOTTOM:HWND_TOPMOST,0,0,0,0,
+        SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_FRAMECHANGED);
 }
 
 void ring(ULONGLONG now) {
@@ -1231,7 +1224,7 @@ void menu() {
     option(city,7,tr(L"显示天气",L"Show weather"),weatherOn);
     AppendMenuW(city,MF_SEPARATOR,0,nullptr);
     option(settings,55,tr(L"在所有显示器上显示",L"Show on all displays"),allDisplays);
-    option(settings,56,tr(L"嵌入桌面背景层",L"Place on desktop layer"),desktopLayer);
+    option(settings,56,tr(L"置于普通窗口后方",L"Place behind normal windows"),desktopLayer);
     option(settings,3,tr(L"悬停避让",L"Fade on hover"),avoid);
     HMENU hide=submenu(settings,tr(L"自动隐藏",L"Auto-hide"));
     AppendMenuW(hide,0,60,tr(L"关闭",L"Off"));
