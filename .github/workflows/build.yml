@@ -1,0 +1,24 @@
+name: Windows build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'clock.cpp'
+      - 'clock.rc'
+      - 'build.cmd'
+      - '.github/workflows/build.yml'
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build DeskClock
+        shell: cmd
+        run: build.cmd
+      - name: Upload executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeskClock-windows-x64
+          path: DeskClock.exe
+          if-no-files-found: error
