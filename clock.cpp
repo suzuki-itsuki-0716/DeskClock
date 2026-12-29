@@ -30,6 +30,7 @@ constexpr UINT trayMsg = WM_APP + 1;
 constexpr UINT clickTimer=4,displayTimer=6;
 bool manualHide, skipRelease, allDisplays, moving;
 constexpr UINT poll = 1, animate = 2;
+constexpr int minZoom=65, maxZoom=400;
 constexpr int sizes[]={80,100,125}, minutes[]={25,10,5};
 constexpr float levels[]={1.f,.80f,.55f};
 int lang;
@@ -89,7 +90,7 @@ const wchar_t* condition(int code) {
 using std::wstring;
 using std::to_wstring;
 namespace json=winrt::Windows::Data::Json;
-constexpr wchar_t version[]=L"v1.1.4";
+constexpr wchar_t version[]=L"v1.1.5";
 constexpr UINT updateTimer=5;
 HANDLE guard;
 constexpr wchar_t mutexName[]=L"Local\\LightDeskClock.Singleton";
@@ -200,7 +201,7 @@ void requestWeather(bool refresh=false) {
     weather={location,!manual && GetTickCount64()>=nextFix,false,0,-1};
     weatherThread=CreateThread(nullptr,0,weatherWorker,nullptr,0,nullptr);
 }
-HWND searchDialog;
+HWND searchDialog, sizeDialog;
 HANDLE searchThread;
 wstring query;
 bool searchChinese,searchOK;
@@ -758,7 +759,7 @@ bool rasterize(const SYSTEMTIME& t) {
     if (FAILED(target->EndDraw())) { target.Reset(); return false; }
     GdiFlush();
     for (size_t i=0;i<glyph.size();++i) glyph[i]=static_cast<BYTE>(frame.pixels[i]>>24);
-    int radius=std::max(1,int(std::lround(4*dpi/96.f)));
+    int radius=std::max(1,int(std::lround(4*dpi/96.f*clamp(scale,.65f,2.f))));
     std::vector<BYTE> temp(glyph.size());
     blurAxis(glyph,temp,radius,false);
     blurAxis(temp,halo,radius,true);
@@ -772,9 +773,11 @@ bool rasterize(const SYSTEMTIME& t) {
 
 void present(ULONGLONG now) {
     float mix=theme.value(now), visibility=opacity.value(now);
+    float pulse=0;
     if (chime) {
-        float phase=std::min(1.f,float(now-chime)/1500);
-        visibility*=.83f+.17f*std::cos(phase*12.56637f);
+        float phase=std::min(1.f,float(now-chime)/2000);
+        pulse=.5f-.5f*std::cos(phase*12.56637f);
+        pulse*=pulse;
         if (phase>=1) chime=0;
     }
     float rgb[3];
@@ -788,10 +791,18 @@ void present(ULONGLONG now) {
         visibility*=.78f+.22f*std::cos(phase*18.849556f);
     }
     int cutoff=int(66*dpi*scale/96);
+    int fadeStart=inset(61), fadeEnd=inset(70);
+    float inverse[3];
+    for(int j=0;j<3;++j) inverse[j]=rgb[j]+pulse*(255-2*rgb[j]);
     float blendIn=std::min(1.f,float(now-minuteFade)/160);
     if (blendIn>=1) minuteFade=0;
     for (int y=0;y<frame.h;++y) {
-        float inkOpacity=y<cutoff ? .90f-.04f*mix : .72f-.06f*mix;
+        const float* color=y<cutoff ? inverse : rgb;
+        float fade=clamp(float(fadeEnd-y)/(fadeEnd-fadeStart),0.f,1.f);
+        float strength=pulse*fade*fade*(3-2*fade);
+        float inkOpacity=y<cutoff ? .90f-.04f*mix+.10f*strength : .72f-.06f*mix;
+        float glowOpacity=.36f+.06f*mix+.54f*strength;
+        float glowTone=mix+strength*(1-2*mix);
         for (int x=0;x<frame.w;++x) {
             int i=y*frame.w+x;
             float ink=glyph[i], glow=halo[i];
@@ -799,14 +810,15 @@ void present(ULONGLONG now) {
                 ink+=(oldGlyph[i]-ink)*(1-blendIn);
                 glow+=(oldHalo[i]-glow)*(1-blendIn);
             }
+            if(!moving && !ink && !glow){frame.pixels[i]=0;continue;}
             float a=ink/255.f*inkOpacity;
-            float shadow=glow/255.f*(.36f+.06f*mix)*(1-a);
+            float shadow=glow/255.f*glowOpacity*(1-a);
             float glass=moving ? (.10f*panelFill[i]+.24f*panelEdge[i])/255.f*(1-a-shadow) : 0;
             auto channel=[&](float tone) {
-                return DWORD(std::lround(a*tone+255*(shadow*mix+glass*(1-mix))));
+                return DWORD(std::lround(a*tone+255*(shadow*glowTone+glass*(1-mix))));
             };
             DWORD alpha=DWORD(std::lround(255*(a+shadow+glass)));
-            frame.pixels[i]=(alpha<<24)|(channel(rgb[0])<<16)|(channel(rgb[1])<<8)|channel(rgb[2]);
+            frame.pixels[i]=(alpha<<24)|(channel(color[0])<<16)|(channel(color[1])<<8)|channel(color[2]);
         }
     }
     SIZE size{frame.w,frame.h}; POINT src{};
@@ -873,6 +885,11 @@ void keepOnTop(const RECT& clock) {
         SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
 }
 
+void ring(ULONGLONG now) {
+    if(!hourly || hidden || flash || deadline || moving) return;
+    chime=now;
+    SetTimer(hwnd,animate,16,nullptr);
+}
 void tick(bool force=false) {
     if (!placed) return;
     ULONGLONG now=GetTickCount64();
@@ -887,11 +904,8 @@ void tick(bool force=false) {
     opacity.aim(hwnd,hidden ? 0.f : hovered ? std::min(levels[level],.18f) : levels[level],now);
     if (!moving && (!lastSample || now-lastSample>=900)) detectTheme(r,now);
     SYSTEMTIME t; GetLocalTime(&t);
-    if (hourly && previousHour>=0 && t.wHour!=previousHour && !t.wMinute && t.wSecond<2 &&
-        !hidden && !flash && !deadline && !moving) {
-        chime=now;
-        SetTimer(hwnd,animate,16,nullptr);
-    }
+    if (previousHour>=0 && t.wHour!=previousHour && !t.wMinute && t.wSecond<2) ring(now);
+    if (chime && (hidden || moving || deadline || flash)) chime=0;
     previousHour=t.wHour;
     int key=((t.wDay*24+t.wHour)*60+t.wMinute)*60+(seconds?t.wSecond:0);
     if (!force && !hidden && stamp>=0 && key/60!=stamp/60) {
@@ -904,6 +918,13 @@ void tick(bool force=false) {
 
 // The glow margin can extend past the screen. The visible move frame cannot.
 LONG inset(float dip) { return LONG(std::lround(dip*scale*dpi/96)); }
+// Keep the requested percentage when the current screen temporarily limits the canvas.
+float fitScale(float zoom) const {
+    MONITORINFO info{sizeof(info)};
+    if(!GetMonitorInfoW(activeScreen,&info)) return zoom;
+    const RECT& r=info.rcMonitor;
+    return std::min({zoom,(r.right-r.left-1)*96.f/(dpi*canvasWidth()),(r.bottom-r.top-1)*96.f/(dpi*106)});
+}
 void fitToScreen(RECT& r) {
     MONITORINFO info{sizeof(info)};
     HMONITOR screen=allDisplays && activeScreen ? activeScreen : MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST);
@@ -920,6 +941,7 @@ void place(POINT pos,bool keepCenter=false) {
     placed=false;
     minuteFade=0;
     UINT dpiAtLayout=dpi;
+    scale=fitScale(scaling ? scale : percent/100.f);
     int w=int(std::ceil(canvasWidth()*scale*dpi/96)), h=int(std::ceil(106*scale*dpi/96));
     if (!frame.resize(w,h) || !sample.resize(w,h)) return;
     if (!keepCenter) {
@@ -971,7 +993,7 @@ bool screenProfile(HMONITOR screen,POINT& pos,bool write) {
     if (write) return RegSetKeyValueW(HKEY_CURRENT_USER,prefs,key,REG_BINARY,&profile,bytes)==ERROR_SUCCESS;
     if (RegGetValueW(HKEY_CURRENT_USER,prefs,key,RRF_RT_REG_BINARY,nullptr,&profile,&bytes)!=ERROR_SUCCESS ||
         bytes!=sizeof(profile)) return false;
-    percent=clamp(profile.zoom,65,165);
+    percent=clamp(profile.zoom,minZoom,maxZoom);
     level=clamp(profile.opacity,0,2);
     pos={work.left+profile.x,work.top+profile.y};
     return true;
@@ -1011,14 +1033,14 @@ void setMoving(bool enable) {
 }
 void stepScale(ULONGLONG now) {
     float t=std::min(1.f,float(now-scaling)/160);
-    scale=scaleFrom+(percent/100.f-scaleFrom)*t*t*(3-2*t);
+    scale=scaleFrom+(fitScale(percent/100.f)-scaleFrom)*t*t*(3-2*t);
     if (t==1) scaling=0;
     LONG w=LONG(std::ceil(canvasWidth()*scale*dpi/96)), h=LONG(std::ceil(106*scale*dpi/96));
     place({scaleCenter.x-w/2,scaleCenter.y-h/2});
     if (!scaling) rememberPosition();
 }
 void setScale(int next) {
-    next=clamp(next,65,165);
+    next=clamp(next,minZoom,maxZoom);
     if (next==percent) return;
     RECT r; GetWindowRect(hwnd,&r);
     if (!scaling) scaleCenter={r.left+(r.right-r.left)/2,r.top+(r.bottom-r.top)/2};
@@ -1118,7 +1140,7 @@ void finishJobs(){
     if(!finished(updateThread)) return;
     if(installing){
         if(swapping && updateOK){DestroyWindow(clockWindow);return;}
-        if(!swapping && updateOK && !deadline && !searchDialog){
+        if(!swapping && updateOK && !deadline && !searchDialog && !sizeDialog){
             swapping=true;
             updateThread=CreateThread(nullptr,0,swapWorker,nullptr,0,nullptr);
             if(updateThread) return;
@@ -1167,7 +1189,12 @@ void menu() {
         swprintf_s(label,tr(L"%s %d 分钟",L"%s %d min"),timerName(i),minutes[i]);
         AppendMenuW(timer,0,30+i,label);
     }
-    for (int i=0;i<3;++i) if (primary.percent==sizes[i]) CheckMenuRadioItem(size,10,12,10+i,MF_BYCOMMAND);
+    bool mixed=std::any_of(clocks.begin(),clocks.end(),[](const Clock& c){return c.percent!=primary.percent;});
+    wstring custom=tr(L"自定义…\t",L"Custom…\t");
+    custom+=mixed ? tr(L"多种尺寸",L"Mixed") : to_wstring(primary.percent)+L"%";
+    AppendMenuW(size,0,13,custom.c_str());
+    int selected=10+int(std::find(sizes,sizes+3,primary.percent)-sizes);
+    CheckMenuRadioItem(size,10,13,mixed ? 13 : selected,MF_BYCOMMAND);
     CheckMenuRadioItem(alpha,20,22,20+primary.level,MF_BYCOMMAND);
     AppendMenuW(timer,deadline || flash ? MF_STRING : MF_GRAYED,33,tr(L"停止倒计时",L"Stop countdown"));
     auto option=[](HMENU group,UINT id,const wchar_t* label,bool checked) {
@@ -1218,6 +1245,34 @@ void menu() {
     if (id) SendMessageW(clockWindow,WM_COMMAND,id,0);
 }
 
+INT_PTR CALLBACK sizeProc(HWND d,UINT msg,WPARAM wp,LPARAM) {
+    switch(msg){
+    case WM_INITDIALOG:
+        sizeDialog=d;
+        SetWindowTextW(d,tr(L"DeskClock · 自定义尺寸",L"DeskClock · Custom size"));
+        SetDlgItemTextW(d,100,tr(L"缩放比例（65%–400%）",L"Scale (65%–400%)"));
+        SetDlgItemTextW(d,IDOK,tr(L"应用",L"Apply"));
+        SetDlgItemTextW(d,IDCANCEL,tr(L"取消",L"Cancel"));
+        SetDlgItemInt(d,101,primary.percent,FALSE);
+        SendDlgItemMessageW(d,101,EM_SETSEL,0,-1);
+        return TRUE;
+    case WM_COMMAND:
+        if(LOWORD(wp)==IDCANCEL){EndDialog(d,0);return TRUE;}
+        if(LOWORD(wp)==IDOK || (LOWORD(wp)==101 && HIWORD(wp)==EN_CHANGE)){
+            wchar_t buf[5]{};
+            GetDlgItemTextW(d,101,buf,_countof(buf));
+            int n=_wtoi(buf);
+            bool validSize=n>=minZoom && n<=maxZoom && wcslen(buf)<=3 && !buf[wcsspn(buf,L"0123456789")];
+            EnableWindow(GetDlgItem(d,IDOK),validSize);
+            if(validSize && LOWORD(wp)==IDOK) EndDialog(d,n);
+            return TRUE;
+        }
+        break;
+    case WM_DESTROY: sizeDialog=nullptr; break;
+    }
+    return FALSE;
+}
+
 void command(UINT id) {
     switch (id) {
     case 1: moveMode(!moving); break;
@@ -1244,9 +1299,11 @@ void command(UINT id) {
     case 6:
         SendMessageW(clockWindow,WM_CLOSE,0,0);
         break;
-    case 10: case 11: case 12:
-        for(auto& c:clocks) c.setScale(sizes[id-10]);
+    case 10: case 11: case 12: case 13: {
+        int next=id==13 ? int(DialogBoxW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(111),clockWindow,sizeProc)) : sizes[id-10];
+        if(next>=minZoom && next<=maxZoom) for(auto& c:clocks) c.setScale(next);
         break;
+    }
     case 7:
         weatherOn=!weatherOn; save(L"Weather",weatherOn); weatherCode=-1;
         if (weatherOn) requestWeather();
@@ -1257,7 +1314,13 @@ void command(UINT id) {
     case 30: case 31: case 32:
         mode=id-30; deadline=GetTickCount64()+minutes[mode]*60000ULL; flash=0; tick(true); break;
     case 33: deadline=flash=0; tick(true); break;
-    case 35: hourly=!hourly; save(L"Hourly",hourly); if (!hourly) for(auto& c:clocks) c.chime=0; break;
+    case 35:
+        hourly=!hourly; save(L"Hourly",hourly);
+        for(auto& c:clocks){
+            if(hourly) c.ring(GetTickCount64());
+            else c.chime=0;
+        }
+        break;
     case 40: case 41: case 42:
         lang=int(id)-40; save(L"Lang",lang);
         updateTip(); Shell_NotifyIconW(NIM_MODIFY,&tray);
@@ -1277,17 +1340,17 @@ void command(UINT id) {
     case 34:
         MessageBoxW(clockWindow,tr(
             L"单击托盘图标隐藏或显示时钟。右键打开菜单，在「外观」调整尺寸、透明度、秒数和天气。\n\n"
-            L"双击托盘图标解锁或锁定。解锁后滚轮缩放（65%–165%），拖动松手即锁定。\n\n"
+            L"双击托盘图标解锁或锁定。滚轮缩放或在「外观 → 尺寸」输入 65%–400%，拖动松手即锁定。\n\n"
             L"「设置 → 在所有显示器上显示」可同时显示时钟。解锁后可分别拖动和滚轮缩放，托盘尺寸和透明度作用于所有时钟。\n\n"
             L"「设置 → 自动隐藏」仅作用于同屏前台窗口，可选仅全屏、最大化或全屏，或关闭。\n\n"
-            L"整点提醒静音轻闪两次。倒计时结束时轻闪三次。\n\n"
+            L"整点时数字静音反色两次，开启提醒可预览。倒计时结束时轻闪三次。\n\n"
             L"「天气」可按 IP 自动定位或手动搜索。小雨、中雨、大雨分别显示一、二、三道雨线。\n\n"
             L"设置中可关闭每天检查更新。只有确认后才会下载并重启。",
             L"Click the tray icon to hide or show the clock. Right-click for settings and appearance.\n\n"
-            L"Double-click to unlock or lock. Scroll to resize (65%–165%). Drag and release to lock.\n\n"
+            L"Double-click to unlock or lock. Scroll to resize or enter 65%–400% in Appearance → Size. Drag and release to lock.\n\n"
             L"Settings → Show on all displays adds a clock to each screen. Unlock to drag or scroll each one separately. Tray size and opacity apply to all clocks.\n\n"
             L"Settings → Auto-hide applies to the foreground window on the same display. Choose full screen only, maximized or full screen, or off.\n\n"
-            L"The clock pulses twice on the hour and three times when a countdown ends. Both are silent.\n\n"
+            L"Time digits invert twice on the hour. Enable the reminder to preview it. Countdowns end with three silent pulses.\n\n"
             L"Choose IP lookup or manual search in Weather. One, two or three strokes show light, moderate or heavy rain.\n\n"
             L"Disable daily update checks in Settings. Downloads and restarts require confirmation."),
             tr(L"DeskClock · 使用说明",L"DeskClock · How to use"),MB_OK|MB_ICONINFORMATION|MB_TOPMOST);
@@ -1386,7 +1449,7 @@ LRESULT Clock::dispatch(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
         return 0;
     }
     case WM_CLOSE:
-        if(installing || confirming || searchDialog) return 0;
+        if(installing || confirming || searchDialog || sizeDialog) return 0;
         quitting=true;
         Shell_NotifyIconW(NIM_DELETE,&tray);
         for(auto& c:clocks) ShowWindow(c.hwnd,SW_HIDE);
@@ -1415,7 +1478,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
     if(RegGetValueW(HKEY_CURRENT_USER,prefs,L"City",RRF_RT_REG_SZ,nullptr,city,&bytes)==ERROR_SUCCESS) location.name=city;
     autoUpdate=setting(L"AutoUpdate",1)!=0;
     allDisplays=setting(L"AllDisplays",0)!=0;
-    primary.percent=int(clamp(setting(L"Scale",sizes[std::min(2UL,setting(L"Size",1))]),65UL,165UL)); primary.scale=primary.percent/100.f;
+    primary.percent=int(clamp(setting(L"Scale",sizes[std::min(2UL,setting(L"Size",1))]),DWORD(minZoom),DWORD(maxZoom))); primary.scale=primary.percent/100.f;
     primary.level=int(std::min(2UL,setting(L"Opacity",0)));
     hourly=setting(L"Hourly",1)!=0;
     weatherOn=setting(L"Weather",1)!=0;

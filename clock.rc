@@ -1,8 +1,8 @@
 1 ICON "DeskClock.ico"
 
 1 VERSIONINFO
-FILEVERSION 1,1,4,0
-PRODUCTVERSION 1,1,4,0
+FILEVERSION 1,1,5,0
+PRODUCTVERSION 1,1,5,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -11,9 +11,9 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "FileDescription", "DeskClock"
-            VALUE "FileVersion", "1.1.4"
+            VALUE "FileVersion", "1.1.5"
             VALUE "ProductName", "DeskClock"
-            VALUE "ProductVersion", "1.1.4"
+            VALUE "ProductVersion", "1.1.5"
             VALUE "OriginalFilename", "DeskClock.exe"
         END
     END
@@ -36,4 +36,16 @@ BEGIN
     LTEXT "",104,10,128,268,12
     PUSHBUTTON "Use location",1,135,144,83,18
     PUSHBUTTON "Cancel",2,224,144,54,18
+END
+
+111 DIALOGEX 0,0,194,76
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "DeskClock"
+FONT 10,"Segoe UI"
+BEGIN
+    LTEXT "",100,10,9,174,13
+    EDITTEXT 101,10,24,152,16,ES_NUMBER | ES_AUTOHSCROLL
+    LTEXT "%",102,167,26,17,13
+    DEFPUSHBUTTON "Apply",1,68,49,55,18
+    PUSHBUTTON "Cancel",2,129,49,55,18
 END
