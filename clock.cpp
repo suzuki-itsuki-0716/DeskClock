@@ -28,7 +28,7 @@ constexpr wchar_t prefs[] = L"Software\\DeskClock";
 constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr UINT trayMsg = WM_APP + 1;
 constexpr UINT clickTimer=4,displayTimer=6;
-bool manualHide, skipRelease, allDisplays, moving;
+bool manualHide, skipRelease, allDisplays, moving, desktopLayer;
 constexpr UINT poll = 1, animate = 2;
 constexpr int minZoom=65, maxZoom=400;
 constexpr int sizes[]={80,100,125}, minutes[]={25,10,5};
@@ -863,6 +863,7 @@ void detectTheme(const RECT& r,ULONGLONG now) {
 
 void keepOnTop(const RECT& clock) {
     if (!IsWindowVisible(hwnd)) return;
+    if (desktopLayer) return;
     if (GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST) {
         // Transparent layered windows are skipped by WindowFromPoint.
         HWND above=hwnd;
@@ -883,6 +884,23 @@ void keepOnTop(const RECT& clock) {
     }
     SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,
         SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+}
+
+void attachDesktop(HWND window,bool attach) {
+    if(attach){
+        HWND shell=FindWindowW(L"Progman",nullptr), target=nullptr;
+        if(shell) SendMessageTimeoutW(shell,0x052C,0,0,SMTO_NORMAL,1000,nullptr);
+        EnumWindows([](HWND top,LPARAM data)->BOOL{
+            HWND view=FindWindowExW(top,nullptr,L"SHELLDLL_DefView",nullptr);
+            if(view){*reinterpret_cast<HWND*>(data)=FindWindowExW(nullptr,top,L"WorkerW",nullptr);return FALSE;}
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&target));
+        SetParent(window,target?target:shell);
+        SetWindowPos(window,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    }else{
+        SetParent(window,nullptr);
+        SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+    }
 }
 
 void ring(ULONGLONG now) {
@@ -1048,7 +1066,7 @@ void setScale(int next) {
     scaling=GetTickCount64(); SetTimer(hwnd,animate,16,nullptr);
 }
 bool create(POINT pos) {
-    DWORD style=WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_NOACTIVATE;
+    DWORD style=(desktopLayer?0:WS_EX_TOPMOST)|WS_EX_TOOLWINDOW|WS_EX_LAYERED|WS_EX_NOACTIVATE;
     hwnd=CreateWindowExW(style|(moving?0:WS_EX_TRANSPARENT),L"LightDeskClock.Local",L"DeskClock",
         WS_POPUP,pos.x,pos.y,inset(184),inset(106),nullptr,nullptr,GetModuleHandleW(nullptr),this);
     if(!hwnd) return false;
@@ -1205,6 +1223,7 @@ void menu() {
     option(city,7,tr(L"显示天气",L"Show weather"),weatherOn);
     AppendMenuW(city,MF_SEPARATOR,0,nullptr);
     option(settings,55,tr(L"在所有显示器上显示",L"Show on all displays"),allDisplays);
+    option(settings,56,tr(L"嵌入桌面背景层",L"Place on desktop layer"),desktopLayer);
     option(settings,3,tr(L"悬停避让",L"Fade on hover"),avoid);
     HMENU hide=submenu(settings,tr(L"自动隐藏",L"Auto-hide"));
     AppendMenuW(hide,0,60,tr(L"关闭",L"Off"));
@@ -1280,6 +1299,14 @@ void command(UINT id) {
     case 55:
         allDisplays=!allDisplays; save(L"AllDisplays",allDisplays);
         syncDisplays(); break;
+    case 56:
+        desktopLayer=!desktopLayer; save(L"DesktopLayer",desktopLayer);
+        for(auto& c:clocks){
+            LONG_PTR ex=GetWindowLongPtrW(c.hwnd,GWL_EXSTYLE);
+            SetWindowLongPtrW(c.hwnd,GWL_EXSTYLE,desktopLayer ? ex&~WS_EX_TOPMOST : ex|WS_EX_TOPMOST);
+            attachDesktop(c.hwnd,desktopLayer);
+        }
+        tick(true); break;
     case 2:
         seconds=!seconds;
         save(L"Seconds",seconds);
@@ -1478,6 +1505,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
     if(RegGetValueW(HKEY_CURRENT_USER,prefs,L"City",RRF_RT_REG_SZ,nullptr,city,&bytes)==ERROR_SUCCESS) location.name=city;
     autoUpdate=setting(L"AutoUpdate",1)!=0;
     allDisplays=setting(L"AllDisplays",0)!=0;
+    desktopLayer=setting(L"DesktopLayer",0)!=0;
     primary.percent=int(clamp(setting(L"Scale",sizes[std::min(2UL,setting(L"Size",1))]),DWORD(minZoom),DWORD(maxZoom))); primary.scale=primary.percent/100.f;
     primary.level=int(std::min(2UL,setting(L"Opacity",0)));
     hourly=setting(L"Hourly",1)!=0;
@@ -1493,6 +1521,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
     POINT pos=primary.home(); pos.x=LONG(setting(L"X",pos.x)); pos.y=LONG(setting(L"Y",pos.y));
     if(!primary.create(pos)) return 1;
     clockWindow=primary.hwnd;
+    if(desktopLayer){SetWindowLongPtrW(primary.hwnd,GWL_EXSTYLE,GetWindowLongPtrW(primary.hwnd,GWL_EXSTYLE)&~WS_EX_TOPMOST);attachDesktop(primary.hwnd,true);}
     primary.screenProfile(primary.activeScreen,pos,false);
     primary.scale=primary.percent/100.f;
     primary.place(pos);
