@@ -990,7 +990,9 @@ void place(POINT pos,bool keepCenter=false) {
         panelFill[y*w+x]=BYTE(255*fill);
         panelEdge[y*w+x]=BYTE(255*(fill-clamp(distance-1,0.f,1.f)));
     }
-    SetWindowPos(hwnd,nullptr,pos.x,pos.y,w,h,SWP_NOACTIVATE|SWP_NOZORDER);
+    POINT windowPos=pos;
+    if(desktopLayer){HWND parent=GetParent(hwnd);if(parent) ScreenToClient(parent,&windowPos);}
+    SetWindowPos(hwnd,nullptr,windowPos.x,windowPos.y,w,h,SWP_NOACTIVATE|SWP_NOZORDER);
     UINT actualDpi=GetDpiForWindow(hwnd);
     if (actualDpi && actualDpi!=dpiAtLayout) {
         dpi=actualDpi;
