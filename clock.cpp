@@ -1315,7 +1315,7 @@ void command(UINT id) {
         for(auto& c:clocks){
             LONG_PTR ex=GetWindowLongPtrW(c.hwnd,GWL_EXSTYLE);
             SetWindowLongPtrW(c.hwnd,GWL_EXSTYLE,desktopLayer ? ex&~WS_EX_TOPMOST : ex|WS_EX_TOPMOST);
-            attachDesktop(c.hwnd,desktopLayer);
+            c.attachDesktop(c.hwnd,desktopLayer);
         }
         tick(true); break;
     case 2:
@@ -1532,7 +1532,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR args,int) {
     POINT pos=primary.home(); pos.x=LONG(setting(L"X",pos.x)); pos.y=LONG(setting(L"Y",pos.y));
     if(!primary.create(pos)) return 1;
     clockWindow=primary.hwnd;
-    if(desktopLayer){SetWindowLongPtrW(primary.hwnd,GWL_EXSTYLE,GetWindowLongPtrW(primary.hwnd,GWL_EXSTYLE)&~WS_EX_TOPMOST);attachDesktop(primary.hwnd,true);}
+    if(desktopLayer){SetWindowLongPtrW(primary.hwnd,GWL_EXSTYLE,GetWindowLongPtrW(primary.hwnd,GWL_EXSTYLE)&~WS_EX_TOPMOST);primary.attachDesktop(primary.hwnd,true);}
     primary.screenProfile(primary.activeScreen,pos,false);
     primary.scale=primary.percent/100.f;
     primary.place(pos);
