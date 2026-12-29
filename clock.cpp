@@ -895,11 +895,22 @@ void attachDesktop(HWND window,bool attach) {
             if(view){*reinterpret_cast<HWND*>(data)=FindWindowExW(nullptr,top,L"WorkerW",nullptr);return FALSE;}
             return TRUE;
         },reinterpret_cast<LPARAM>(&target));
-        SetParent(window,target?target:shell);
-        SetWindowPos(window,HWND_BOTTOM,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        HWND parent=target?target:shell;
+        if(!parent) return;
+        RECT rect{}; GetWindowRect(window,&rect);
+        LONG_PTR style=GetWindowLongPtrW(window,GWL_STYLE);
+        SetWindowLongPtrW(window,GWL_STYLE,(style&~WS_POPUP)|WS_CHILD);
+        SetParent(window,parent);
+        POINT pos{rect.left,rect.top}; ScreenToClient(parent,&pos);
+        SetWindowPos(window,HWND_BOTTOM,pos.x,pos.y,rect.right-rect.left,rect.bottom-rect.top,
+            SWP_NOACTIVATE|SWP_FRAMECHANGED);
     }else{
+        RECT rect{}; GetWindowRect(window,&rect);
         SetParent(window,nullptr);
-        SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        LONG_PTR style=GetWindowLongPtrW(window,GWL_STYLE);
+        SetWindowLongPtrW(window,GWL_STYLE,(style&~WS_CHILD)|WS_POPUP);
+        SetWindowPos(window,HWND_TOPMOST,rect.left,rect.top,rect.right-rect.left,rect.bottom-rect.top,
+            SWP_NOACTIVATE|SWP_FRAMECHANGED);
     }
 }
 
