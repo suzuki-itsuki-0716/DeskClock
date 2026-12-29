@@ -862,16 +862,19 @@ void detectTheme(const RECT& r,ULONGLONG now) {
 }
 
 void keepOnTop(const RECT& clock) {
-    if (!IsWindowVisible(hwnd)) return;
     if (desktopLayer) {
         HWND foreground=GetForegroundWindow();
         wchar_t cls[64]{};
         if(foreground) GetClassNameW(foreground,cls,_countof(cls));
-        bool desktopActive=foreground==GetShellWindow() || !wcscmp(cls,L"Progman") || !wcscmp(cls,L"WorkerW");
+        bool desktopActive=foreground==GetShellWindow() || !wcscmp(cls,L"Progman") ||
+            !wcscmp(cls,L"WorkerW") || !wcscmp(cls,L"Shell_TrayWnd");
+        if(desktopActive && (!IsWindowVisible(hwnd) || IsIconic(hwnd)))
+            ShowWindow(hwnd,SW_SHOWNOACTIVATE);
         SetWindowPos(hwnd,desktopActive?HWND_TOP:HWND_BOTTOM,0,0,0,0,
             SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
         return;
     }
+    if (!IsWindowVisible(hwnd)) return;
     if (GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST) {
         // Transparent layered windows are skipped by WindowFromPoint.
         HWND above=hwnd;
