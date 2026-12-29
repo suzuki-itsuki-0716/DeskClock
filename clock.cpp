@@ -888,14 +888,9 @@ void keepOnTop(const RECT& clock) {
 
 void attachDesktop(HWND window,bool attach) {
     if(attach){
-        HWND shell=FindWindowW(L"Progman",nullptr), target=nullptr;
-        if(shell) SendMessageTimeoutW(shell,0x052C,0,0,SMTO_NORMAL,1000,nullptr);
-        EnumWindows([](HWND top,LPARAM data)->BOOL{
-            HWND view=FindWindowExW(top,nullptr,L"SHELLDLL_DefView",nullptr);
-            if(view){*reinterpret_cast<HWND*>(data)=FindWindowExW(nullptr,top,L"WorkerW",nullptr);return FALSE;}
-            return TRUE;
-        },reinterpret_cast<LPARAM>(&target));
-        HWND parent=target?target:shell;
+        // Progman is the stable desktop host. WorkerW instances vary across
+        // Explorer configurations and can be hidden behind the wallpaper.
+        HWND parent=FindWindowW(L"Progman",nullptr);
         if(!parent) return;
         RECT rect{}; GetWindowRect(window,&rect);
         LONG_PTR style=GetWindowLongPtrW(window,GWL_STYLE);
